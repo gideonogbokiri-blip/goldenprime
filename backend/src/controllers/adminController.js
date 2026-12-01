@@ -36,18 +36,6 @@ async function updateUserRole(req, res, next) {
   } catch (err) { next(err); }
 }
 
-async function updateUserExpectedProfit(req, res, next) {
-  try {
-    const { expectedProfitRate } = req.body || {};
-    const rate = expectedProfitRate === null ? null : Number(expectedProfitRate);
-    if (expectedProfitRate !== null && (!Number.isFinite(rate) || rate < 0)) {
-      return res.status(400).json({ error: 'Expected profit rate must be a non-negative number or null.' });
-    }
-    const user = await adminService.updateUserExpectedProfit(req.params.id, rate, req.user.id);
-    res.json({ user });
-  } catch (err) { next(err); }
-}
-
 async function updateUserExpectedProfitAmount(req, res, next) {
   try {
     const { expectedProfitAmount } = req.body || {};
@@ -282,7 +270,7 @@ async function adminReply(req, res, next) {
 }
 
 module.exports = {
-  dashboard, getUsers, deleteUser, updateUserRole, updateUserExpectedProfit, updateUserExpectedProfitAmount, sendMailerMessage, getMailerHistory,
+  dashboard, getUsers, deleteUser, updateUserRole, updateUserExpectedProfitAmount, sendMailerMessage, getMailerHistory,
   fundWallet,
   getTransactions, updateTransactionStatus,
   getWithdrawals, approveWithdrawal, rejectWithdrawal,

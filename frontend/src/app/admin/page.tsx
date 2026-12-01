@@ -98,7 +98,6 @@ export default function AdminPage() {
         const cwEth = cwObj?.ethereum?.address || cwObj?.eth || '';
         const cwUsdt = cwObj?.usdt || '';
         setSettingsForm({
-          expectedProfitRate: s.expected_profit_rate ?? 3,
           minDeposit: s.min_deposit ?? 500,
           maxDeposit: s.max_deposit ?? 50000,
           btcWallet: s.btc_wallet ?? cwBtc ?? '',
@@ -260,7 +259,6 @@ export default function AdminPage() {
   const saveSettings = async () => {
     try {
       await adminAPI.saveSettings({
-        expected_profit_rate: Number(settingsForm.expectedProfitRate),
         min_deposit: Number(settingsForm.minDeposit),
         max_deposit: Number(settingsForm.maxDeposit),
         btc_wallet: (settingsForm.btcWallet || '').trim(),
@@ -394,7 +392,7 @@ export default function AdminPage() {
                                 className="text-xs text-gold-400 hover:text-gold-300">Save</button>
                             </div>
                             <div className="mt-1 flex items-center gap-2 text-[10px] text-zinc-600">
-                              <span>{u.hasCustomExpectedProfitAmount ? 'Custom profit' : 'Platform default'}</span>
+                              <span>{u.hasCustomExpectedProfitAmount ? 'Custom profit' : 'No profit set'}</span>
                               {u.hasCustomExpectedProfitAmount && <button onClick={() => handleExpectedProfitAmountReset(u.id)} className="text-zinc-400 hover:text-white">Use default</button>}
                             </div>
                           </td>
@@ -787,12 +785,6 @@ export default function AdminPage() {
               <div className="max-w-2xl space-y-4">
                 <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5 space-y-4">
                   <h3 className="font-semibold text-white text-sm uppercase tracking-wider">Platform Settings</h3>
-                  <div>
-                    <label className="text-xs text-zinc-500 block mb-1.5">Expected Profit Rate (% per month)</label>
-                    <input type="number" step="0.1" min="0" value={settingsForm.expectedProfitRate} onChange={(e) => setSettingsForm({ ...settingsForm, expectedProfitRate: e.target.value })}
-                      className="w-full px-4 py-2.5 bg-zinc-800 border border-zinc-700 rounded-lg text-sm focus:outline-none focus:border-gold-500 transition-colors" />
-                    <p className="text-[11px] text-zinc-600 mt-1">Applied to all user balances monthly</p>
-                  </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="text-xs text-zinc-500 block mb-1.5">Min Deposit ($)</label>

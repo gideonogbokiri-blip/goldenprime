@@ -108,8 +108,6 @@ export const adminAPI = {
   getUsers: (search?: string) => api.get('/admin/users', { params: { search } }),
   deleteUser: (id: string) => api.delete(`/admin/users/${id}`),
   updateUserRole: (id: string, role: string) => api.put(`/admin/users/${id}/role`, { role }),
-  updateUserExpectedProfit: (id: string, expectedProfitRate: number | null) =>
-    api.put(`/admin/users/${id}/expected-profit-rate`, { expectedProfitRate }),
   updateUserExpectedProfitAmount: (id: string, expectedProfitAmount: number | null) =>
     api.put(`/admin/users/${id}/expected-profit-amount`, { expectedProfitAmount }),
   sendMailerMessage: (data: { userId?: string; allUsers?: boolean; subject: string; body: string }) =>

@@ -13,15 +13,13 @@ function pick(replies) {
 }
 
 async function buildContext() {
-  const [rate, minDep, maxDep, bank, crypto] = await Promise.all([
-    Setting.get('expected_profit_rate', 3),
+  const [minDep, maxDep, bank, crypto] = await Promise.all([
     Setting.get('min_deposit', 10),
     Setting.get('max_deposit', 50000),
     Setting.get('bank_details', {}),
     Setting.get('crypto_wallet', {}),
   ]);
   return {
-    rate: Number(rate) || 3,
     minDep: Number(minDep) || 10,
     maxDep: Number(maxDep) || 50000,
     bank,
@@ -62,8 +60,8 @@ async function getReply(message) {
   // Expected profit
   if (has(text, ['profit', 'return', 'interest', 'earn', 'expected', 'how much will i make', 'apy', 'percent', '%', 'roi'])) {
     return pick([
-      `GoldenPrime aims to deliver an expected profit rate of approximately ${ctx.rate}% on funded accounts. Exact returns can vary based on market conditions and package type. For specific numbers, reach out to our admin through this chat.`,
-      `Our target return is around ${ctx.rate}%. To learn what profit you could earn on a specific amount, tell me an amount and I can give you an estimate.`,
+      `GoldenPrime profit is set per user by an admin — there's no percentage to calculate. Ask your admin through this chat for the profit amount set for you.`,
+      `Your expected profit is a flat amount set by your admin, not a percentage of your balance. Reach out to our admin through this chat for your number.`,
     ]);
   }
 

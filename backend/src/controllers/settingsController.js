@@ -2,9 +2,7 @@ const Setting = require('../models/Setting');
 
 async function getPublicSettings(req, res, next) {
   try {
-    const [defaultRate, userRate, userProfitAmount, minDeposit, maxDeposit, bankDetails, cryptoWallet, btcWallet, ethWallet, usdtWallet, walletNetwork] = await Promise.all([
-      Setting.get('expected_profit_rate', 3),
-      Setting.get(Setting.userExpectedProfitRateKey(req.user.id), null),
+    const [userProfitAmount, minDeposit, maxDeposit, bankDetails, cryptoWallet, btcWallet, ethWallet, usdtWallet, walletNetwork] = await Promise.all([
       Setting.get(Setting.userExpectedProfitAmountKey(req.user.id), null),
       Setting.get('min_deposit', 500),
       Setting.get('max_deposit', 50000),
@@ -16,7 +14,6 @@ async function getPublicSettings(req, res, next) {
       Setting.get('wallet_network', 'Ethereum (ERC-20)'),
     ]);
     res.json({
-      expectedProfitRate: Number(userRate ?? defaultRate) || 0,
       expectedProfitAmount: userProfitAmount == null ? null : Number(userProfitAmount),
       hasCustomExpectedProfitAmount: userProfitAmount != null,
       minDeposit: Number(minDeposit) || 500,

@@ -15,7 +15,6 @@ CREATE TABLE IF NOT EXISTS public.settings (
 
 -- Seed default broker settings (admin can change these from the Admin Panel)
 INSERT INTO public.settings (key, value) VALUES
-  ('expected_profit_rate', '3'::jsonb),           -- 3% per month on balance
   ('min_deposit', '10'::jsonb),
   ('max_deposit', '50000'::jsonb),
   ('bank_details', '{"bank_name":"Guaranty Trust Bank (GTBank)","account_number":"0123456789","account_name":"GoldenPrime Investments Ltd","sort_code":"058","reference_note":"Use your email as payment reference"}'::jsonb),

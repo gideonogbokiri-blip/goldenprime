@@ -22,31 +22,23 @@ async function getUsers({ limit = 50, offset = 0, search = null } = {}) {
   if (error) throw error;
 
   const users = data || [];
-  const defaultProfitRate = Number(await Setting.get('expected_profit_rate', 3)) || 0;
   const userIds = users.map((user) => user.id);
-  let profitRates = [];
   let profitAmounts = [];
   if (userIds.length) {
-    const [rateResult, amountResult] = await Promise.all([
-      supabase.from('settings').select('key, value').in('key', userIds.map(Setting.userExpectedProfitRateKey)),
-      supabase.from('settings').select('key, value').in('key', userIds.map(Setting.userExpectedProfitAmountKey)),
-    ]);
-    if (rateResult.error) throw rateResult.error;
-    if (amountResult.error) throw amountResult.error;
-    profitRates = rateResult.data || [];
-    profitAmounts = amountResult.data || [];
+    const { data: amounts, error: amountError } = await supabase
+      .from('settings')
+      .select('key, value')
+      .in('key', userIds.map(Setting.userExpectedProfitAmountKey));
+    if (amountError) throw amountError;
+    profitAmounts = amounts || [];
   }
-  const rateByUser = new Map(profitRates.map((rate) => [rate.key.slice(Setting.userExpectedProfitRateKey('').length), rate.value]));
   const amountByUser = new Map(profitAmounts.map((amount) => [amount.key.slice(Setting.userExpectedProfitAmountKey('').length), amount.value]));
   const withBalance = await Promise.all(users.map(async (u) => {
     const balance = await Wallet.getBalance(u.id, 'USD');
-    const override = rateByUser.get(u.id);
     const amountOverride = amountByUser.get(u.id);
     return {
       ...u,
       usdBalance: balance,
-      expectedProfitRate: override == null ? defaultProfitRate : Number(override),
-      hasCustomExpectedProfitRate: override != null,
       expectedProfitAmount: amountOverride == null ? null : Number(amountOverride),
       hasCustomExpectedProfitAmount: amountOverride != null,
     };
@@ -123,28 +115,6 @@ async function deleteUser(userId, adminId) {
   });
 
   return deleted;
-}
-
-async function updateUserExpectedProfit(userId, expectedProfitRate, adminId) {
-  const { data: user, error } = await supabase.from('users').select('id').eq('id', userId).maybeSingle();
-  if (error) throw error;
-  if (!user) throw Object.assign(new Error('User not found'), { status: 404 });
-
-  await Setting.set(Setting.userExpectedProfitRateKey(userId), expectedProfitRate);
-  await AdminLog.create({
-    adminId,
-    action: 'update_user_expected_profit',
-    targetType: 'user',
-    targetId: userId,
-    details: { expectedProfitRate },
-  });
-
-  const defaultRate = Number(await Setting.get('expected_profit_rate', 3)) || 0;
-  return {
-    id: userId,
-    expectedProfitRate: expectedProfitRate == null ? defaultRate : Number(expectedProfitRate),
-    hasCustomExpectedProfitRate: expectedProfitRate != null,
-  };
 }
 
 async function updateUserExpectedProfitAmount(userId, expectedProfitAmount, adminId) {
@@ -351,7 +321,7 @@ async function getSettings() {
 
 async function saveSettings(updates, adminId) {
   const allowed = [
-    'expected_profit_rate', 'min_deposit', 'max_deposit',
+    'min_deposit', 'max_deposit',
     'bank_details', 'crypto_wallet',
     'btc_wallet', 'eth_wallet', 'usdt_wallet', 'wallet_network',
   ];
@@ -512,7 +482,6 @@ module.exports = {
   getDashboard,
   getUsers,
   deleteUser,
-  updateUserExpectedProfit,
   updateUserExpectedProfitAmount,
   sendMailerMessage,
   getMailerHistory,
