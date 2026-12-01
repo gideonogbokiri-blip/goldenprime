@@ -5,6 +5,10 @@ class Setting {
     return `user_expected_profit_rate:${userId}`;
   }
 
+  static userExpectedProfitAmountKey(userId) {
+    return `user_expected_profit_amount:${userId}`;
+  }
+
   static async get(key, fallback = null) {
     const { data, error } = await supabase
       .from('settings')
@@ -23,6 +27,14 @@ class Setting {
       .single();
     if (error) throw error;
     return data;
+  }
+
+  static async remove(key) {
+    const { error } = await supabase
+      .from('settings')
+      .delete()
+      .eq('key', key);
+    if (error) throw error;
   }
 
   static async getAll() {

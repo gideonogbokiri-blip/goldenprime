@@ -50,7 +50,7 @@ export default function AdminPage() {
   const [chatCredit, setChatCredit] = useState('');
 
   const [settingsForm, setSettingsForm] = useState<any>({});
-  const [profitRateDrafts, setProfitRateDrafts] = useState<Record<string, string>>({});
+  const [profitAmountDrafts, setProfitAmountDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
     const token = storage.get('accessToken');
@@ -213,24 +213,24 @@ export default function AdminPage() {
     } catch (err: any) { alert(err.response?.data?.error || 'Failed'); }
   };
 
-  const handleExpectedProfitRateSave = async (u: any) => {
-    const rawRate = profitRateDrafts[u.id] ?? String(u.expectedProfitRate);
-    const rate = Number(rawRate);
-    if (rawRate.trim() === '' || !Number.isFinite(rate) || rate < 0) {
-      alert('Enter a valid non-negative profit rate.');
+  const handleExpectedProfitAmountSave = async (u: any) => {
+    const rawAmount = profitAmountDrafts[u.id] ?? (u.expectedProfitAmount == null ? '' : String(u.expectedProfitAmount));
+    const amount = Number(rawAmount);
+    if (rawAmount.trim() === '' || !Number.isFinite(amount) || amount < 0) {
+      alert('Enter a valid non-negative profit amount.');
       return;
     }
     try {
-      await adminAPI.updateUserExpectedProfit(u.id, rate);
-      setProfitRateDrafts((drafts) => { const next = { ...drafts }; delete next[u.id]; return next; });
+      await adminAPI.updateUserExpectedProfitAmount(u.id, amount);
+      setProfitAmountDrafts((drafts) => { const next = { ...drafts }; delete next[u.id]; return next; });
       await loadTab('users');
     } catch (err: any) { alert(err.response?.data?.error || 'Failed to update expected profit.'); }
   };
 
-  const handleExpectedProfitRateReset = async (userId: string) => {
+  const handleExpectedProfitAmountReset = async (userId: string) => {
     try {
-      await adminAPI.updateUserExpectedProfit(userId, null);
-      setProfitRateDrafts((drafts) => { const next = { ...drafts }; delete next[userId]; return next; });
+      await adminAPI.updateUserExpectedProfitAmount(userId, null);
+      setProfitAmountDrafts((drafts) => { const next = { ...drafts }; delete next[userId]; return next; });
       await loadTab('users');
     } catch (err: any) { alert(err.response?.data?.error || 'Failed to reset expected profit.'); }
   };
@@ -368,7 +368,7 @@ export default function AdminPage() {
                       <th className="p-4">User</th>
                       <th className="p-4 hidden md:table-cell">Name</th>
                       <th className="p-4">Balance</th>
-                      <th className="p-4">Expected Profit Rate</th>
+                      <th className="p-4">Expected Profit</th>
                       <th className="p-4 hidden lg:table-cell">Email Verified</th>
                       <th className="p-4 hidden md:table-cell">Role</th>
                       <th className="p-4">Actions</th>
@@ -384,17 +384,18 @@ export default function AdminPage() {
                           <td className="p-4 font-mono text-gold-400 font-semibold">${parseFloat(u.usdBalance || 0).toFixed(2)}</td>
                           <td className="p-4">
                             <div className="flex items-center gap-2">
-                              <input type="number" min="0" step="0.1" aria-label={`Expected profit rate for ${u.email}`}
-                                value={profitRateDrafts[u.id] ?? String(u.expectedProfitRate)}
-                                onChange={(e) => setProfitRateDrafts((drafts) => ({ ...drafts, [u.id]: e.target.value }))}
-                                className="w-20 px-2 py-1 bg-zinc-800 border border-zinc-700 rounded text-xs focus:outline-none focus:border-gold-500" />
-                              <span className="text-xs text-zinc-500">%</span>
-                              <button onClick={() => handleExpectedProfitRateSave(u)}
+                              <span className="text-xs text-zinc-500">$</span>
+                              <input type="number" min="0" step="0.01" aria-label={`Expected profit amount for ${u.email}`}
+                                placeholder="0.00"
+                                value={profitAmountDrafts[u.id] ?? (u.expectedProfitAmount == null ? '' : String(u.expectedProfitAmount))}
+                                onChange={(e) => setProfitAmountDrafts((drafts) => ({ ...drafts, [u.id]: e.target.value }))}
+                                className="w-24 px-2 py-1 bg-zinc-800 border border-zinc-700 rounded text-xs focus:outline-none focus:border-gold-500" />
+                              <button onClick={() => handleExpectedProfitAmountSave(u)}
                                 className="text-xs text-gold-400 hover:text-gold-300">Save</button>
                             </div>
                             <div className="mt-1 flex items-center gap-2 text-[10px] text-zinc-600">
-                              <span>{u.hasCustomExpectedProfitRate ? 'Custom rate' : 'Platform default'}</span>
-                              {u.hasCustomExpectedProfitRate && <button onClick={() => handleExpectedProfitRateReset(u.id)} className="text-zinc-400 hover:text-white">Use default</button>}
+                              <span>{u.hasCustomExpectedProfitAmount ? 'Custom profit' : 'Platform default'}</span>
+                              {u.hasCustomExpectedProfitAmount && <button onClick={() => handleExpectedProfitAmountReset(u.id)} className="text-zinc-400 hover:text-white">Use default</button>}
                             </div>
                           </td>
                           <td className="p-4 hidden lg:table-cell">

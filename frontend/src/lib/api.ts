@@ -110,6 +110,8 @@ export const adminAPI = {
   updateUserRole: (id: string, role: string) => api.put(`/admin/users/${id}/role`, { role }),
   updateUserExpectedProfit: (id: string, expectedProfitRate: number | null) =>
     api.put(`/admin/users/${id}/expected-profit-rate`, { expectedProfitRate }),
+  updateUserExpectedProfitAmount: (id: string, expectedProfitAmount: number | null) =>
+    api.put(`/admin/users/${id}/expected-profit-amount`, { expectedProfitAmount }),
   sendMailerMessage: (data: { userId?: string; allUsers?: boolean; subject: string; body: string }) =>
     api.post('/admin/mailer/send', data),
   getMailerHistory: () => api.get('/admin/mailer/history'),

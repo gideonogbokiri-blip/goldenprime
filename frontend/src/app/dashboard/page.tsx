@@ -77,6 +77,7 @@ export default function DashboardPage() {
   const [wallets, setWallets] = useState<any[]>([]);
   const [transactions, setTransactions] = useState<any[]>([]);
   const [expectedRate, setExpectedRate] = useState(3);
+  const [customProfit, setCustomProfit] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
@@ -96,7 +97,10 @@ export default function DashboardPage() {
       goldAPI.getReferralInfo().then(r => setReferral(r.data)).catch(() => {}),
       walletAPI.getWallets().then(r => setWallets(r.data.wallets)),
       walletAPI.getTransactions(10).then(r => setTransactions(r.data.transactions)),
-      settingsAPI.getPublic().then(r => setExpectedRate(r.data.expectedProfitRate)).catch(() => {}),
+      settingsAPI.getPublic().then(r => {
+        setExpectedRate(r.data.expectedProfitRate);
+        setCustomProfit(r.data.expectedProfitAmount ?? null);
+      }).catch(() => {}),
     ]).catch(() => {}).finally(() => setLoading(false));
   }, [router]);
 
@@ -142,7 +146,8 @@ export default function DashboardPage() {
   const usd = usdWallet ? parseFloat(usdWallet.balance) : 0;
   const cryptoValue = portfolio?.totalValue || 0;
   const totalValue = usd + cryptoValue;
-  const expectedProfit = (usd * (expectedRate || 0)) / 100;
+  const hasCustomProfit = customProfit != null;
+  const expectedProfit = hasCustomProfit ? customProfit : (usd * (expectedRate || 0)) / 100;
 
   return (
     <main className="min-h-screen bg-zinc-950">
@@ -204,7 +209,7 @@ export default function DashboardPage() {
 
         {/* Stats */}
         <motion.div variants={container} initial="hidden" animate="show" className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 mb-6 md:mb-8">
-          <StatCard label="Expected Profit" value={`$${expectedProfit.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} sub={`${expectedRate}% on your balance`} gold />
+          <StatCard label="Expected Profit" value={`$${expectedProfit.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} sub={hasCustomProfit ? 'set by admin' : `${expectedRate}% on your balance`} gold />
           <StatCard label="USD Balance" value={`$${usd.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} sub="Available balance" />
           <StatCard label="Portfolio Value" value={`$${totalValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} sub="Cash + crypto holdings" />
           <StatCard label="Referrals" value={`${referral?.referralCount || 0}`} sub={`$${(referral?.earnings || 0).toFixed(2)} earned`} />

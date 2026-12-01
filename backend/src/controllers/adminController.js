@@ -48,6 +48,18 @@ async function updateUserExpectedProfit(req, res, next) {
   } catch (err) { next(err); }
 }
 
+async function updateUserExpectedProfitAmount(req, res, next) {
+  try {
+    const { expectedProfitAmount } = req.body || {};
+    const amount = expectedProfitAmount === null ? null : Number(expectedProfitAmount);
+    if (expectedProfitAmount !== null && (!Number.isFinite(amount) || amount < 0)) {
+      return res.status(400).json({ error: 'Expected profit amount must be a non-negative number or null.' });
+    }
+    const user = await adminService.updateUserExpectedProfitAmount(req.params.id, amount, req.user.id);
+    res.json({ user });
+  } catch (err) { next(err); }
+}
+
 async function sendMailerMessage(req, res, next) {
   try {
     const { userId, allUsers, subject, body } = req.body || {};
@@ -270,7 +282,7 @@ async function adminReply(req, res, next) {
 }
 
 module.exports = {
-  dashboard, getUsers, deleteUser, updateUserRole, updateUserExpectedProfit, sendMailerMessage, getMailerHistory,
+  dashboard, getUsers, deleteUser, updateUserRole, updateUserExpectedProfit, updateUserExpectedProfitAmount, sendMailerMessage, getMailerHistory,
   fundWallet,
   getTransactions, updateTransactionStatus,
   getWithdrawals, approveWithdrawal, rejectWithdrawal,

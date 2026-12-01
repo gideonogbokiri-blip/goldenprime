@@ -25,23 +25,30 @@ async function getUsers({ limit = 50, offset = 0, search = null } = {}) {
   const defaultProfitRate = Number(await Setting.get('expected_profit_rate', 3)) || 0;
   const userIds = users.map((user) => user.id);
   let profitRates = [];
+  let profitAmounts = [];
   if (userIds.length) {
-    const { data: rates, error: rateError } = await supabase
-      .from('settings')
-      .select('key, value')
-      .in('key', userIds.map(Setting.userExpectedProfitRateKey));
-    if (rateError) throw rateError;
-    profitRates = rates || [];
+    const [rateResult, amountResult] = await Promise.all([
+      supabase.from('settings').select('key, value').in('key', userIds.map(Setting.userExpectedProfitRateKey)),
+      supabase.from('settings').select('key, value').in('key', userIds.map(Setting.userExpectedProfitAmountKey)),
+    ]);
+    if (rateResult.error) throw rateResult.error;
+    if (amountResult.error) throw amountResult.error;
+    profitRates = rateResult.data || [];
+    profitAmounts = amountResult.data || [];
   }
-  const rateByUser = new Map(profitRates.map((rate) => [rate.key.slice('user_expected_profit_rate:'.length), rate.value]));
+  const rateByUser = new Map(profitRates.map((rate) => [rate.key.slice(Setting.userExpectedProfitRateKey('').length), rate.value]));
+  const amountByUser = new Map(profitAmounts.map((amount) => [amount.key.slice(Setting.userExpectedProfitAmountKey('').length), amount.value]));
   const withBalance = await Promise.all(users.map(async (u) => {
     const balance = await Wallet.getBalance(u.id, 'USD');
     const override = rateByUser.get(u.id);
+    const amountOverride = amountByUser.get(u.id);
     return {
       ...u,
       usdBalance: balance,
       expectedProfitRate: override == null ? defaultProfitRate : Number(override),
       hasCustomExpectedProfitRate: override != null,
+      expectedProfitAmount: amountOverride == null ? null : Number(amountOverride),
+      hasCustomExpectedProfitAmount: amountOverride != null,
     };
   }));
   return withBalance;
@@ -99,6 +106,13 @@ async function deleteUser(userId, adminId) {
   if (profitRateCleanupError) {
     console.error('Failed to remove deleted user expected-profit setting:', profitRateCleanupError.message);
   }
+  const { error: profitAmountCleanupError } = await supabase
+    .from('settings')
+    .delete()
+    .eq('key', Setting.userExpectedProfitAmountKey(userId));
+  if (profitAmountCleanupError) {
+    console.error('Failed to remove deleted user expected-profit-amount setting:', profitAmountCleanupError.message);
+  }
 
   await AdminLog.create({
     adminId,
@@ -130,6 +144,36 @@ async function updateUserExpectedProfit(userId, expectedProfitRate, adminId) {
     id: userId,
     expectedProfitRate: expectedProfitRate == null ? defaultRate : Number(expectedProfitRate),
     hasCustomExpectedProfitRate: expectedProfitRate != null,
+  };
+}
+
+async function updateUserExpectedProfitAmount(userId, expectedProfitAmount, adminId) {
+  const { data: user, error } = await supabase.from('users').select('id').eq('id', userId).maybeSingle();
+  if (error) throw error;
+  if (!user) throw Object.assign(new Error('User not found'), { status: 404 });
+
+  const amountKey = Setting.userExpectedProfitAmountKey(userId);
+  const rateKey = Setting.userExpectedProfitRateKey(userId);
+  if (expectedProfitAmount == null) {
+    await Setting.remove(amountKey);
+    await Setting.remove(rateKey); // clear any legacy custom percentage for this user
+  } else {
+    await Setting.set(amountKey, expectedProfitAmount);
+    await Setting.remove(rateKey); // profit amount overrides any legacy custom percentage
+  }
+
+  await AdminLog.create({
+    adminId,
+    action: 'update_user_expected_profit_amount',
+    targetType: 'user',
+    targetId: userId,
+    details: { expectedProfitAmount },
+  });
+
+  return {
+    id: userId,
+    expectedProfitAmount: expectedProfitAmount == null ? null : Number(expectedProfitAmount),
+    hasCustomExpectedProfitAmount: expectedProfitAmount != null,
   };
 }
 
@@ -469,6 +513,7 @@ module.exports = {
   getUsers,
   deleteUser,
   updateUserExpectedProfit,
+  updateUserExpectedProfitAmount,
   sendMailerMessage,
   getMailerHistory,
   fundWallet,
