@@ -124,7 +124,7 @@ export default function AdminPage() {
     try {
       await adminAPI.deleteUser(user.id);
       setUsers((current) => current.filter((item) => item.id !== user.id));
-      setProfitRateDrafts((current) => {
+      setProfitAmountDrafts((current) => {
         const next = { ...current };
         delete next[user.id];
         return next;
