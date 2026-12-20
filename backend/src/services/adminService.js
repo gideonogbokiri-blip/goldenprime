@@ -277,7 +277,8 @@ async function setUserBalance(userId, { currency = 'USD', amount }, adminId, not
     throw Object.assign(new Error('Unsupported currency'), { status: 400 });
   }
 
-  const { data: user } = await supabase.from('users').select('email').eq('id', userId).maybeSingle();
+  const { data: user, error: userError } = await supabase.from('users').select('email').eq('id', userId).maybeSingle();
+  if (userError) throw userError;
   if (!user) throw Object.assign(new Error('User not found'), { status: 404 });
 
   const previous = await Wallet.getBalance(userId, currency);
