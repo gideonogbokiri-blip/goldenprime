@@ -541,6 +541,7 @@ module.exports = {
   sendMailerMessage,
   getMailerHistory,
   fundWallet,
+  setUserBalance,
   updateUserRole,
   getTransactions,
   updateTransactionStatus,
