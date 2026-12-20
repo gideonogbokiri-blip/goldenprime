@@ -99,8 +99,8 @@ export default function PWAInstall() {
     const earlyPrompt = (window as any).__gpInstallPrompt as BeforeInstallPromptEvent | undefined;
     if (earlyPrompt) onBeforeInstall(earlyPrompt);
 
-    // iOS has no install prompt API: show friendly instructions instead.
-    if (isIosSafari()) {
+    // iOS has no install prompt API: show instructions instead.
+    if (isIos()) {
       setMode('ios');
       showTimer = setTimeout(() => setVisible(true), 3500);
     }
@@ -197,11 +197,19 @@ export default function PWAInstall() {
             </div>
 
             {mode === 'ios' ? (
-              <ol className="mt-3 space-y-1.5 text-xs text-zinc-300">
-                <li className="flex items-center gap-2"><span className="w-4 h-4 rounded-full bg-gold-500/15 text-gold-400 text-[10px] font-bold flex items-center justify-center shrink-0">1</span>Tap <ShareIcon /> Share in the toolbar</li>
-                <li className="flex items-center gap-2"><span className="w-4 h-4 rounded-full bg-gold-500/15 text-gold-400 text-[10px] font-bold flex items-center justify-center shrink-0">2</span>Choose <span className="text-white font-medium">Add to Home Screen</span></li>
-                <li className="flex items-center gap-2"><span className="w-4 h-4 rounded-full bg-gold-500/15 text-gold-400 text-[10px] font-bold flex items-center justify-center shrink-0">3</span>Tap <span className="text-white font-medium">Add</span> - done</li>
-              </ol>
+              isIosSafari() ? (
+                <ol className="mt-3 space-y-1.5 text-xs text-zinc-300">
+                  <li className="flex items-center gap-2"><span className="w-4 h-4 rounded-full bg-gold-500/15 text-gold-400 text-[10px] font-bold flex items-center justify-center shrink-0">1</span>Tap <ShareIcon /> Share in the toolbar</li>
+                  <li className="flex items-center gap-2"><span className="w-4 h-4 rounded-full bg-gold-500/15 text-gold-400 text-[10px] font-bold flex items-center justify-center shrink-0">2</span>Choose <span className="text-white font-medium">Add to Home Screen</span></li>
+                  <li className="flex items-center gap-2"><span className="w-4 h-4 rounded-full bg-gold-500/15 text-gold-400 text-[10px] font-bold flex items-center justify-center shrink-0">3</span>Tap <span className="text-white font-medium">Add</span> - done</li>
+                </ol>
+              ) : (
+                <p className="mt-3 text-xs text-zinc-300 leading-relaxed">
+                  On iPhone, only <span className="text-white font-medium">Safari</span> can install apps.
+                  Open <span className="text-gold-400">this site in Safari</span>, tap the Share icon, then{' '}
+                  <span className="text-white font-medium">Add to Home Screen</span>.
+                </p>
+              )
             ) : (
               <div className="mt-3 flex items-center gap-2">
                 <motion.button
