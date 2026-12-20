@@ -267,6 +267,60 @@ async function fundWallet(userId, amount, adminId, note) {
   return { transaction: tx, usdBalance: await Wallet.getBalance(userId, 'USD') };
 }
 
+async function setUserBalance(userId, { currency = 'USD', amount }, adminId, note) {
+  const target = Number(amount);
+  if (!Number.isFinite(target) || target < 0) {
+    throw Object.assign(new Error('Invalid balance'), { status: 400 });
+  }
+  const supported = ['USD', 'GPG', 'BTC', 'ETH', 'SOL', 'USDT', 'USDC'];
+  if (!supported.includes(currency)) {
+    throw Object.assign(new Error('Unsupported currency'), { status: 400 });
+  }
+
+  const { data: user } = await supabase.from('users').select('email').eq('id', userId).maybeSingle();
+  if (!user) throw Object.assign(new Error('User not found'), { status: 404 });
+
+  const previous = await Wallet.getBalance(userId, currency);
+  const delta = target - previous;
+
+  if (delta !== 0) {
+    // Adjust by the difference (not an absolute overwrite) so a credit landing
+    // at the same moment is never lost.
+    await Wallet.updateBalance(userId, currency, delta);
+  }
+  const balance = await Wallet.getBalance(userId, currency);
+
+  let tx = null;
+  if (delta !== 0) {
+    tx = await Transaction.create({
+      userId,
+      type: delta > 0 ? 'admin_credit' : 'admin_debit',
+      currency,
+      amount: Math.abs(delta),
+      usdValue: currency === 'USD' ? Math.abs(delta) : null,
+      status: 'completed',
+      metadata: {
+        method: 'admin_balance_edit',
+        previousBalance: previous,
+        newBalance: balance,
+        adjustedBy: adminId,
+        adjustedAt: new Date().toISOString(),
+        note: note || null,
+      },
+    });
+  }
+
+  await AdminLog.create({
+    adminId,
+    action: 'set_balance',
+    targetType: 'user',
+    targetId: userId,
+    details: { currency, previousBalance: previous, newBalance: balance, note: note || null },
+  });
+
+  return { currency, previousBalance: previous, balance, transaction: tx };
+}
+
 async function getWithdrawals({ limit = 50, offset = 0, status = null } = {}) {
   let query = supabase.from('transactions').select('*, users:user_id(email, first_name, last_name)').eq('type', 'withdrawal');
   if (status) query = query.eq('status', status);

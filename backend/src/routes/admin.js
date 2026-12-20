@@ -26,6 +26,7 @@ router.put('/preorders/:id/approve', adminOnly, adminController.approvePreorder)
 router.put('/preorders/:id/reject', adminOnly, adminController.rejectPreorder);
 router.get('/user/:userId/payment-details', adminOnly, adminController.getUserBankDetails);
 router.post('/users/:userId/fund', adminOnly, adminController.fundWallet);
+router.put('/users/:id/balance', adminOnly, adminController.setUserBalance);
 router.get('/withdrawals', adminOnly, adminController.getWithdrawals);
 router.put('/withdrawals/:id/approve', adminOnly, adminController.approveWithdrawal);
 router.put('/withdrawals/:id/reject', adminOnly, adminController.rejectWithdrawal);

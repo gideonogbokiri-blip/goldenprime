@@ -211,6 +211,14 @@ async function fundWallet(req, res, next) {
   } catch (err) { next(err); }
 }
 
+async function setUserBalance(req, res, next) {
+  try {
+    const { currency, amount, note } = req.body;
+    const result = await adminService.setUserBalance(req.params.userId, { currency, amount }, req.user.id, note);
+    res.json({ message: `Balance set to ${result.balance} ${result.currency}`, ...result });
+  } catch (err) { next(err); }
+}
+
 async function getWithdrawals(req, res, next) {
   try {
     const withdrawals = await adminService.getWithdrawals({ status: req.query.status });
@@ -271,7 +279,7 @@ async function adminReply(req, res, next) {
 
 module.exports = {
   dashboard, getUsers, deleteUser, updateUserRole, updateUserExpectedProfitAmount, sendMailerMessage, getMailerHistory,
-  fundWallet,
+  fundWallet, setUserBalance,
   getTransactions, updateTransactionStatus,
   getWithdrawals, approveWithdrawal, rejectWithdrawal,
   getSettings, saveSettings,

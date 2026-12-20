@@ -51,6 +51,7 @@ export default function AdminPage() {
 
   const [settingsForm, setSettingsForm] = useState<any>({});
   const [profitAmountDrafts, setProfitAmountDrafts] = useState<Record<string, string>>({});
+  const [balanceDrafts, setBalanceDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
     const token = storage.get('accessToken');
@@ -234,6 +235,22 @@ export default function AdminPage() {
     } catch (err: any) { alert(err.response?.data?.error || 'Failed to reset expected profit.'); }
   };
 
+  const handleBalanceSave = async (u: any) => {
+    const raw = balanceDrafts[u.id];
+    const amount = Number(raw);
+    if (raw === undefined || raw.trim() === '' || !Number.isFinite(amount) || amount < 0) {
+      alert('Enter a valid non-negative balance.');
+      return;
+    }
+    const current = parseFloat(u.usdBalance || 0);
+    if (!window.confirm(`Set USD balance for ${u.email} from $${current.toFixed(2)} to $${amount.toFixed(2)}?`)) return;
+    try {
+      await adminAPI.setUserBalance(u.id, { currency: 'USD', amount, note: 'Balance correction from admin panel' });
+      setBalanceDrafts((drafts) => { const next = { ...drafts }; delete next[u.id]; return next; });
+      await loadTab('users');
+    } catch (err: any) { alert(err.response?.data?.error || 'Failed to update balance.'); }
+  };
+
   const openChat = async (u: any) => {
     setActiveChatUser(u);
     setChatMessages((await adminAPI.getChatConversation(u.userId)).data.messages || []);
@@ -379,7 +396,32 @@ export default function AdminPage() {
                             <p className="text-[11px] text-zinc-500 md:hidden">{u.first_name} {u.last_name}</p>
                           </td>
                           <td className="p-4 text-zinc-400 hidden md:table-cell">{u.first_name || '-'} {u.last_name || '-'}</td>
-                          <td className="p-4 font-mono text-gold-400 font-semibold">${parseFloat(u.usdBalance || 0).toFixed(2)}</td>
+                          <td className="p-4">
+                            {balanceDrafts[u.id] !== undefined ? (
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs text-zinc-500">$</span>
+                                <input type="number" min="0" step="0.01" autoFocus aria-label={`USD balance for ${u.email}`}
+                                  value={balanceDrafts[u.id]}
+                                  onChange={(e) => setBalanceDrafts((drafts) => ({ ...drafts, [u.id]: e.target.value }))}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') handleBalanceSave(u);
+                                    if (e.key === 'Escape') setBalanceDrafts((drafts) => { const next = { ...drafts }; delete next[u.id]; return next; });
+                                  }}
+                                  className="w-24 px-2 py-1 bg-zinc-800 border border-gold-500/40 rounded text-xs focus:outline-none focus:border-gold-500" />
+                                <button onClick={() => handleBalanceSave(u)} className="text-xs text-gold-400 hover:text-gold-300">Save</button>
+                                <button onClick={() => setBalanceDrafts((drafts) => { const next = { ...drafts }; delete next[u.id]; return next; })}
+                                  className="text-xs text-zinc-500 hover:text-white" aria-label="Cancel">&#10005;</button>
+                              </div>
+                            ) : (
+                              <button onClick={() => setBalanceDrafts((drafts) => ({ ...drafts, [u.id]: String(parseFloat(u.usdBalance || 0).toFixed(2)) }))}
+                                title="Edit balance"
+                                className="group inline-flex items-center gap-1.5 font-mono text-gold-400 font-semibold hover:text-gold-300 transition-colors">
+                                ${parseFloat(u.usdBalance || 0).toFixed(2)}
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+                                  className="opacity-40 group-hover:opacity-100 transition-opacity"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></svg>
+                              </button>
+                            )}
+                          </td>
                           <td className="p-4">
                             <div className="flex items-center gap-2">
                               <span className="text-xs text-zinc-500">$</span>

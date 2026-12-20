@@ -163,6 +163,8 @@ export const adminAPI = {
   getUserPaymentDetails: (userId: string) => api.get(`/admin/user/${userId}/payment-details`),
   fundWallet: (userId: string, amount: number, note?: string) =>
     api.post(`/admin/users/${userId}/fund`, { amount, note }),
+  setUserBalance: (userId: string, data: { currency?: string; amount: number; note?: string }) =>
+    api.put(`/admin/users/${userId}/balance`, data),
   getWithdrawals: (status?: string) => api.get('/admin/withdrawals', { params: { status } }),
   approveWithdrawal: (id: string, notes?: string) => api.put(`/admin/withdrawals/${id}/approve`, { notes }),
   rejectWithdrawal: (id: string, reason: string) => api.put(`/admin/withdrawals/${id}/reject`, { reason }),
