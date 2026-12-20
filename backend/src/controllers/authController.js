@@ -88,4 +88,14 @@ async function changePassword(req, res, next) {
   }
 }
 
-module.exports = { register, login, verifyEmail, forgotPassword, resetPassword, getMe, resendVerification, changePassword };
+async function refresh(req, res, next) {
+  try {
+    const { refreshToken } = req.body;
+    const result = await authService.refresh(refreshToken);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = { register, login, verifyEmail, forgotPassword, resetPassword, getMe, resendVerification, changePassword, refresh };

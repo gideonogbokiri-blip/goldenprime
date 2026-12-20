@@ -225,6 +225,13 @@ router.post(
 );
 
 router.post(
+  '/refresh',
+  [body('refreshToken').notEmpty().withMessage('Refresh token required')],
+  validate,
+  authController.refresh
+);
+
+router.post(
   '/change-password',
   authenticate,
   [

@@ -12,6 +12,7 @@ import BrandLogo from '@/components/ui/BrandLogo';
 import DepositFeed from '@/components/DepositFeed';
 import WithdrawFeed from '@/components/WithdrawFeed';
 import { storage } from '@/lib/storage';
+import { copyText } from '@/lib/clipboard';
 
 const TxIcon = ({ type }: { type: string }) => {
   const c = "w-4 h-4"; const b = "w-8 h-8 rounded-lg flex items-center justify-center shrink-0";
@@ -107,11 +108,13 @@ export default function DashboardPage() {
     router.push('/login');
   };
 
-  const copyReferral = () => {
-    if (referral?.referralLink) navigator.clipboard.writeText(referral.referralLink);
-    else if (referral?.referralCode) navigator.clipboard.writeText(`${window.location.origin}/register?ref=${referral.referralCode}`);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const copyReferral = async () => {
+    const text = referral?.referralLink
+      || (referral?.referralCode ? `${window.location.origin}/register?ref=${referral.referralCode}` : '');
+    if (await copyText(text)) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
   };
 
   if (loading) {

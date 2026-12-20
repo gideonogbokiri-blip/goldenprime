@@ -19,10 +19,45 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+let refreshPromise: Promise<string | null> | null = null;
+
+async function refreshAccessToken(): Promise<string | null> {
+  const refreshToken = storage.get('refreshToken');
+  if (!refreshToken) return null;
+  try {
+    const res = await axios.post(`${API_URL}/auth/refresh`, { refreshToken });
+    const accessToken = res.data?.accessToken;
+    if (!accessToken) return null;
+    storage.set('accessToken', accessToken);
+    return accessToken;
+  } catch {
+    return null;
+  }
+}
+
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
-    if (error.response?.status === 401 && typeof window !== 'undefined') {
+  async (error) => {
+    const original = error.config;
+    const status = error.response?.status;
+    const url: string = original?.url || '';
+
+    // Expired access token: refresh once (shared across parallel requests)
+    // and replay the request instead of kicking the user to the login page.
+    if (
+      status === 401 && original && !(original as any)._retried && typeof window !== 'undefined' &&
+      !url.includes('/auth/login') && !url.includes('/auth/register') && !url.includes('/auth/refresh')
+    ) {
+      (original as any)._retried = true;
+      refreshPromise = refreshPromise || refreshAccessToken().finally(() => { refreshPromise = null; });
+      const accessToken = await refreshPromise;
+      if (accessToken) {
+        original.headers = { ...(original.headers || {}), Authorization: `Bearer ${accessToken}` };
+        return api(original);
+      }
+    }
+
+    if (status === 401 && typeof window !== 'undefined') {
       const path = window.location.pathname;
       if (path !== '/login' && path !== '/register') {
         storage.remove('accessToken');

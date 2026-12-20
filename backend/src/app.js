@@ -42,7 +42,7 @@ app.use(cors({
   },
   credentials: true,
 }));
-app.use(express.json());
+app.use(express.json({ limit: '8mb' })); // payment slips/KYC docs arrive as base64 images
 
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000,

@@ -9,6 +9,7 @@ import { SkeletonCard, SkeletonTable } from '@/components/ui/Skeleton';
 import { StaggerContainer, StaggerItem } from '@/components/ui/Animations';
 import BrandLogo from '@/components/ui/BrandLogo';
 import { storage } from '@/lib/storage';
+import { copyText } from '@/lib/clipboard';
 
 interface Wallet {
   id: string;
@@ -272,7 +273,7 @@ export default function WalletPage() {
                       <p className="text-gray-300 font-semibold mb-2">Send {coinLabel} to:</p>
                       <p className="text-gold-400 font-mono text-xs md:text-sm break-all bg-black/40 rounded-lg p-3 select-all">{addr}</p>
                       <p className="text-xs text-gray-400 mt-2">Network: <span className="text-white">{fundCoin === 'btc' ? 'Bitcoin (BTC)' : fundCoin === 'eth' ? 'Ethereum (ERC-20)' : settings.walletNetwork || 'Ethereum (ERC-20)'}</span></p>
-                      <button onClick={() => { navigator.clipboard.writeText(addr); setMessage({ type: 'success', text: `${coinLabel} address copied to clipboard` }); }}
+                      <button onClick={async () => { const ok = await copyText(addr); setMessage(ok ? { type: 'success', text: `${coinLabel} address copied to clipboard` } : { type: 'error', text: 'Could not copy. Select and copy the address manually.' }); }}
                         className="mt-3 text-xs bg-gold-500/10 border border-gold-500/40 text-gold-400 px-4 py-2 rounded-lg font-semibold hover:bg-gold-500/20 transition-colors">
                         Copy Address
                       </button>

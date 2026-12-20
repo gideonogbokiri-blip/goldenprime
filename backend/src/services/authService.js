@@ -18,6 +18,22 @@ function generateRefreshToken(user) {
   });
 }
 
+// Exchanges a valid refresh token for a fresh access token, so customers
+// aren't logged out mid-action every 15 minutes.
+async function refresh(refreshToken) {
+  let decoded;
+  try {
+    decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
+  } catch {
+    throw Object.assign(new Error('Invalid or expired refresh token'), { status: 401 });
+  }
+
+  const user = await User.findById(decoded.id);
+  if (!user) throw Object.assign(new Error('User not found'), { status: 401 });
+
+  return { accessToken: generateAccessToken(user) };
+}
+
 async function register({ email, password, firstName, lastName, referralCode }) {
   const existing = await User.findByEmail(email);
   if (existing) {
@@ -139,11 +155,18 @@ async function forgotPassword(email) {
 
   const reset = await User.setResetToken(email);
   if (reset) {
+    const resetUrl = `${process.env.FRONTEND_URL}/reset-password?token=${reset.token}`;
     try {
       const { sendResetPasswordEmail } = require('../services/emailService');
-      await sendResetPasswordEmail(email, reset.token);
+      const result = await sendResetPasswordEmail(email, reset.token);
+      if (result?.skipped) {
+        // SMTP not configured: keep the link in the server log so an admin can
+        // deliver it manually (the token is stored with a 1 hour expiry).
+        console.error(`[forgotPassword] Email not sent (SMTP unconfigured). Reset link for ${email}: ${resetUrl}`);
+      }
     } catch (err) {
       console.error('Failed to send reset email:', err.message);
+      console.error(`[forgotPassword] Manual reset link for ${email}: ${resetUrl}`);
     }
   }
 
@@ -177,4 +200,4 @@ async function changePassword(userId, currentPassword, newPassword) {
   return { message: 'Password changed successfully' };
 }
 
-module.exports = { register, login, verifyEmail, forgotPassword, resetPassword, getMe, resendVerification, changePassword };
+module.exports = { register, login, verifyEmail, forgotPassword, resetPassword, getMe, resendVerification, changePassword, refresh };

@@ -10,6 +10,7 @@ import { fireReferralConfetti } from '@/lib/confetti';
 import TierBadge, { TierProgress, TierCard } from '@/components/ui/TierBadge';
 import BrandLogo from '@/components/ui/BrandLogo';
 import { storage } from '@/lib/storage';
+import { copyText } from '@/lib/clipboard';
 
 export default function ReferralsPage() {
   const router = useRouter();
@@ -27,17 +28,19 @@ export default function ReferralsPage() {
     ]).catch(() => {}).finally(() => setLoading(false));
   }, [router]);
 
-  const copyCode = () => {
-    navigator.clipboard.writeText(referral?.referralCode || '');
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const copyCode = async () => {
+    if (await copyText(referral?.referralCode || '')) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
   };
 
-  const copyLink = () => {
-    navigator.clipboard.writeText(referral?.referralLink || '');
-    setCopied(true);
-    fireReferralConfetti();
-    setTimeout(() => setCopied(false), 2000);
+  const copyLink = async () => {
+    if (await copyText(referral?.referralLink || '')) {
+      setCopied(true);
+      fireReferralConfetti();
+      setTimeout(() => setCopied(false), 2000);
+    }
   };
 
   if (loading) {
