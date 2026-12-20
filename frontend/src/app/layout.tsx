@@ -2,12 +2,18 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { ToastProvider } from '@/components/ui/Toast';
 import ChatBot from '@/components/ChatBot';
+import PWAInstall from '@/components/PWAInstall';
 
 export const metadata: Metadata = {
   title: 'GoldenPrime - Digital Gold Investment Platform',
   description: 'A professional digital asset brokerage. Fund your account, trade, refer friends, and grow your wealth securely.',
   keywords: ['GoldenPrime', 'investment', 'broker', 'digital assets', 'trading', 'referrals'],
   manifest: '/manifest.json',
+  appleWebApp: {
+    capable: true,
+    title: 'GoldenPrime',
+    statusBarStyle: 'black-translucent',
+  },
   openGraph: {
     title: 'GoldenPrime - Digital Gold Investment Platform',
     description: 'A professional digital asset brokerage. Fund your account, trade, refer friends, and grow your wealth securely.',
@@ -19,6 +25,7 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   maximumScale: 5,
+  viewportFit: 'cover',
   themeColor: '#0a0a0a',
 };
 
@@ -37,9 +44,16 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="antialiased">
         <ToastProvider>{children}</ToastProvider>
         <ChatBot />
+        <PWAInstall />
         <script
           dangerouslySetInnerHTML={{
             __html: `
+              // Capture the PWA install prompt as early as possible; React may
+              // hydrate after the event fires. PWAInstall reads it on mount.
+              window.addEventListener('beforeinstallprompt', function (e) {
+                e.preventDefault();
+                window.__gpInstallPrompt = e;
+              });
               // The old service worker cached pages and served stale HTML/JS on
               // subsequent visits (especially outside Chrome). The app no longer
               // needs a service worker, so unregister any old ones and drop their
