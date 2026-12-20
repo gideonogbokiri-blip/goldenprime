@@ -19,21 +19,39 @@ const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
 
+// Vercel terminates TLS in front of the function, so the real client IP only
+// arrives in X-Forwarded-For. Without this, express-rate-limit sees the proxy
+// IP for every visitor and the ENTIRE customer base shares one request budget.
+app.set('trust proxy', 1);
+
 app.use(helmet({ contentSecurityPolicy: false }));
+
+// FRONTEND_URL may hold several comma-separated origins.
+const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:3000')
+  .split(',').map((o) => o.trim()).filter(Boolean);
+
 app.use(cors({
-  origin: [
-    process.env.FRONTEND_URL || 'http://localhost:3000',
-    'https://goldenprime.vercel.app',
-    'https://frontend-eight-beige-32.vercel.app',
-    'https://goldenprime-pi.vercel.app',
-  ],
+  origin(origin, callback) {
+    // No origin header: mobile apps, curl, server-to-server.
+    if (!origin) return callback(null, true);
+    if (allowedOrigins.includes(origin)) return callback(null, true);
+    // Vercel preview/production URLs change with every deployment, and a
+    // frontend served from an unlisted URL can't call the API at all.
+    if (/^https:\/\/[a-z0-9-]+\.vercel\.app$/.test(origin)) return callback(null, true);
+    return callback(null, false);
+  },
   credentials: true,
 }));
 app.use(express.json());
 
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 200,
+  // One active user can spend a few hundred requests per 15 min (dashboard,
+  // wallet, chat polling), and mobile carriers put many customers behind one
+  // IP (CGNAT), so 200 was far too tight and locked people out of signup.
+  max: 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
   message: { error: 'Too many requests, please try again later.' },
 });
 app.use('/api/', limiter);

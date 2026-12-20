@@ -3,10 +3,37 @@
 import { useEffect } from 'react';
 import Link from 'next/link';
 
+// Errors that leave React's DOM tree inconsistent (browser translation or an
+// extension mutating the page) or that mean the JS bundle is stale cannot be
+// fixed by a React re-render, only by a full reload.
+const NEEDS_RELOAD = /insertBefore|removeChild|not a child of this node|ChunkLoadError|Loading chunk|Failed to fetch dynamically imported module/i;
+
+const RECOVERY_KEY = 'gp_last_auto_reload';
+
+function canAutoReload() {
+  try {
+    const last = Number(sessionStorage.getItem(RECOVERY_KEY) || 0);
+    if (Date.now() - last < 15000) return false; // already tried moments ago: don't loop
+    sessionStorage.setItem(RECOVERY_KEY, String(Date.now()));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export default function Error({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  const needsReload = NEEDS_RELOAD.test(error.message || '');
+
   useEffect(() => {
     console.error('GoldenPrime client error:', error);
-  }, [error]);
+    // Recover automatically, at most once per 15s so a persistent error still shows this page.
+    if (needsReload && canAutoReload()) window.location.reload();
+  }, [error, needsReload]);
+
+  const retry = () => {
+    if (needsReload) window.location.reload();
+    else reset();
+  };
 
   return (
     <main className="min-h-screen bg-zinc-950 text-white flex items-center justify-center px-6 py-12">
@@ -25,7 +52,7 @@ export default function Error({ error, reset }: { error: Error & { digest?: stri
         )}
         <div className="flex flex-col sm:flex-row gap-3 justify-center">
           <button
-            onClick={() => reset()}
+            onClick={retry}
             className="bg-gold-500 text-black px-6 py-3 rounded-xl font-semibold text-sm hover:bg-gold-400 transition-colors"
           >
             Try again
