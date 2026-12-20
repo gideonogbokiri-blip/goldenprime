@@ -1,31 +1,37 @@
 const Wallet = require('../models/Wallet');
 const Transaction = require('../models/Transaction');
 const cryptoService = require('./cryptoService');
+const { parseAmount } = require('../utils/amount');
 
 async function buyCrypto(userId, coinId, usdAmount) {
-  if (usdAmount <= 0) throw Object.assign(new Error('Invalid amount'), { status: 400 });
-
-  const usdBalance = await Wallet.getBalance(userId, 'USD');
-  if (usdBalance < usdAmount) {
-    throw Object.assign(new Error('Insufficient USD balance. Deposit funds first.'), { status: 400 });
-  }
+  const usd = parseAmount(usdAmount, { field: 'amount' });
 
   const prices = await cryptoService.getPrices();
   const coin = prices.find((c) => c.id === coinId);
   if (!coin) throw Object.assign(new Error('Unsupported cryptocurrency'), { status: 400 });
   if (!coin.price || coin.price <= 0) throw Object.assign(new Error('Price unavailable for this coin'), { status: 400 });
 
-  const cryptoAmount = usdAmount / coin.price;
+  const cryptoAmount = usd / coin.price;
 
-  await Wallet.updateBalance(userId, 'USD', -usdAmount);
-  await Wallet.updateBalance(userId, coin.symbol, cryptoAmount);
+  // Debit atomically so concurrent buys can't spend the same dollars twice.
+  const debited = await Wallet.tryDebit(userId, 'USD', usd);
+  if (!debited) {
+    throw Object.assign(new Error('Insufficient USD balance. Deposit funds first.'), { status: 400 });
+  }
+
+  try {
+    await Wallet.updateBalance(userId, coin.symbol, cryptoAmount);
+  } catch (err) {
+    await Wallet.updateBalance(userId, 'USD', usd).catch(() => {}); // refund
+    throw err;
+  }
 
   const tx = await Transaction.create({
     userId,
     type: 'buy',
     currency: coin.symbol,
     amount: cryptoAmount,
-    usdValue: usdAmount,
+    usdValue: usd,
     status: 'completed',
     metadata: { coinId, coinName: coin.name, priceAtPurchase: coin.price },
   });
@@ -35,34 +41,38 @@ async function buyCrypto(userId, coinId, usdAmount) {
     coin: coin.name,
     symbol: coin.symbol,
     cryptoAmount,
-    usdSpent: usdAmount,
+    usdSpent: usd,
     priceAtPurchase: coin.price,
   };
 }
 
 async function sellCrypto(userId, coinId, cryptoAmount) {
-  if (cryptoAmount <= 0) throw Object.assign(new Error('Invalid amount'), { status: 400 });
+  const amount = parseAmount(cryptoAmount, { field: 'amount' });
 
   const prices = await cryptoService.getPrices();
   const coin = prices.find((c) => c.id === coinId);
   if (!coin) throw Object.assign(new Error('Unsupported cryptocurrency'), { status: 400 });
   if (!coin.price || coin.price <= 0) throw Object.assign(new Error('Price unavailable for this coin'), { status: 400 });
 
-  const held = await Wallet.getBalance(userId, coin.symbol);
-  if (held < cryptoAmount) {
+  const usdValue = amount * coin.price;
+
+  const debited = await Wallet.tryDebit(userId, coin.symbol, amount);
+  if (!debited) {
     throw Object.assign(new Error(`Insufficient ${coin.symbol} balance`), { status: 400 });
   }
 
-  const usdValue = cryptoAmount * coin.price;
-
-  await Wallet.updateBalance(userId, coin.symbol, -cryptoAmount);
-  await Wallet.updateBalance(userId, 'USD', usdValue);
+  try {
+    await Wallet.updateBalance(userId, 'USD', usdValue);
+  } catch (err) {
+    await Wallet.updateBalance(userId, coin.symbol, amount).catch(() => {}); // refund
+    throw err;
+  }
 
   const tx = await Transaction.create({
     userId,
     type: 'sell',
     currency: coin.symbol,
-    amount: cryptoAmount,
+    amount,
     usdValue,
     status: 'completed',
     metadata: { coinId, coinName: coin.name, priceAtSale: coin.price },
@@ -72,7 +82,7 @@ async function sellCrypto(userId, coinId, cryptoAmount) {
     transaction: tx,
     coin: coin.name,
     symbol: coin.symbol,
-    cryptoAmount,
+    cryptoAmount: amount,
     usdReceived: usdValue,
     priceAtSale: coin.price,
   };

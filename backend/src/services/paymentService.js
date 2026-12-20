@@ -2,12 +2,25 @@ const Stripe = require('stripe');
 const Transaction = require('../models/Transaction');
 const Wallet = require('../models/Wallet');
 const supabase = require('../config/supabase');
+const { parseAmount } = require('../utils/amount');
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+// Create the Stripe client lazily: if the key is missing the API must still
+// boot (and say card payments are unavailable) instead of crashing.
+let stripeClient = null;
+function getStripe() {
+  if (!process.env.STRIPE_SECRET_KEY) {
+    throw Object.assign(new Error('Card payments are not configured'), { status: 503 });
+  }
+  if (!stripeClient) stripeClient = new Stripe(process.env.STRIPE_SECRET_KEY);
+  return stripeClient;
+}
 
 async function createDepositIntent(userId, amountUsd, currency = 'usd') {
+  const amount = parseAmount(amountUsd, { field: 'amount' });
+  const stripe = getStripe();
+
   const paymentIntent = await stripe.paymentIntents.create({
-    amount: Math.round(amountUsd * 100),
+    amount: Math.round(amount * 100),
     currency,
     metadata: { userId, type: 'deposit' },
   });
@@ -16,8 +29,8 @@ async function createDepositIntent(userId, amountUsd, currency = 'usd') {
     userId,
     type: 'deposit',
     currency: 'USD',
-    amount: amountUsd,
-    usdValue: amountUsd,
+    amount,
+    usdValue: amount,
     stripePaymentId: paymentIntent.id,
     metadata: { clientSecret: paymentIntent.client_secret },
   });
@@ -29,80 +42,77 @@ async function createDepositIntent(userId, amountUsd, currency = 'usd') {
 }
 
 async function confirmDeposit(paymentIntentId) {
+  const stripe = getStripe();
   const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId);
 
   if (paymentIntent.status !== 'succeeded') {
     return { success: false, status: paymentIntent.status };
   }
 
-  const tx = await Transaction.findByStripePaymentId(paymentIntentId);
-  if (!tx || tx.status === 'completed') {
-    return { success: true, alreadyProcessed: true };
-  }
+  const found = await Transaction.findByStripePaymentId(paymentIntentId);
+  if (!found) return { success: false, error: 'Transaction not found' };
+  if (found.status === 'completed') return { success: true, alreadyProcessed: true };
 
-  await Transaction.updateStatus(tx.id, 'completed');
-  await Wallet.updateBalance(tx.user_id, 'USD', parseFloat(tx.amount));
+  // Claim atomically before crediting, so two webhook deliveries can't double-credit.
+  const tx = await Transaction.claim(found.id, {
+    expectedType: 'deposit',
+    newStatus: 'completed',
+    metadata: { confirmedAt: new Date().toISOString() },
+  });
+
+  try {
+    await Wallet.updateBalance(tx.user_id, 'USD', parseFloat(tx.amount));
+  } catch (err) {
+    await Transaction.releaseClaim(tx.id, err.message);
+    throw err;
+  }
 
   return { success: true, amount: tx.amount };
 }
 
 async function createWithdrawRequest(userId, amountUsd, bankDetails = {}) {
-  if (!amountUsd || amountUsd <= 0) {
-    throw Object.assign(new Error('Invalid amount'), { status: 400 });
-  }
+  const amount = parseAmount(amountUsd, { field: 'amount' });
 
-  const balance = await Wallet.getBalance(userId, 'USD');
-  if (balance < amountUsd) {
+  // Atomically lock the funds. Checking the balance first and deducting after
+  // lets two concurrent requests both pass the check and overdraw the account.
+  const locked = await Wallet.tryDebit(userId, 'USD', amount);
+  if (!locked) {
     throw Object.assign(new Error('Insufficient USD balance'), { status: 400 });
   }
 
-  // Lock the funds at request time; admin approval releases the payment.
-  await Wallet.updateBalance(userId, 'USD', -amountUsd);
-
-  const tx = await Transaction.create({
-    userId,
-    type: 'withdrawal',
-    currency: 'USD',
-    amount: amountUsd,
-    usdValue: amountUsd,
-    status: 'pending',
-    metadata: {
-      method: 'bank_transfer',
-      bankName: bankDetails.bankName || null,
-      accountNumber: bankDetails.accountNumber || null,
-      accountName: bankDetails.accountName || null,
-      requestedAt: new Date().toISOString(),
-    },
-  });
+  let tx;
+  try {
+    tx = await Transaction.create({
+      userId,
+      type: 'withdrawal',
+      currency: 'USD',
+      amount,
+      usdValue: amount,
+      status: 'pending',
+      metadata: {
+        method: 'bank_transfer',
+        bankName: bankDetails.bankName || null,
+        accountNumber: bankDetails.accountNumber || null,
+        accountName: bankDetails.accountName || null,
+        requestedAt: new Date().toISOString(),
+      },
+    });
+  } catch (err) {
+    // Never leave the customer's money locked without a withdrawal record.
+    await Wallet.updateBalance(userId, 'USD', amount).catch(() => {});
+    throw err;
+  }
 
   return tx;
 }
 
 async function approveWithdrawal(txId, adminId, notes) {
-  const { data: tx, error: fetchErr } = await supabase
-    .from('transactions')
-    .select('*')
-    .eq('id', txId)
-    .single();
-
-  if (fetchErr || !tx) throw Object.assign(new Error('Withdrawal not found'), { status: 404 });
-  if (tx.type !== 'withdrawal') throw Object.assign(new Error('Not a withdrawal transaction'), { status: 400 });
-  if (tx.status !== 'pending') throw Object.assign(new Error('Withdrawal already processed'), { status: 400 });
-
-  const { error: updateErr } = await supabase
-    .from('transactions')
-    .update({
-      status: 'completed',
-      metadata: {
-        ...tx.metadata,
-        approvedBy: adminId,
-        approvedAt: new Date().toISOString(),
-        adminNotes: notes || null,
-      },
-    })
-    .eq('id', txId);
-
-  if (updateErr) throw updateErr;
+  // Funds were locked at request time; claiming just prevents double review.
+  const tx = await Transaction.claim(txId, {
+    expectedType: 'withdrawal',
+    newStatus: 'completed',
+    metadata: { approvedBy: adminId, approvedAt: new Date().toISOString(), adminNotes: notes || null },
+  });
 
   const { data: user } = await supabase.from('users').select('email').eq('id', tx.user_id).maybeSingle();
   if (user?.email) {
@@ -114,37 +124,27 @@ async function approveWithdrawal(txId, adminId, notes) {
     }
   }
 
-  return { ...tx, status: 'completed' };
+  return tx;
 }
 
 async function rejectWithdrawal(txId, adminId, reason) {
-  const { data: tx, error: fetchErr } = await supabase
-    .from('transactions')
-    .select('*')
-    .eq('id', txId)
-    .single();
+  // Claim first so a double click can't refund the locked funds twice.
+  const tx = await Transaction.claim(txId, {
+    expectedType: 'withdrawal',
+    newStatus: 'rejected',
+    metadata: {
+      rejectedBy: adminId,
+      rejectedAt: new Date().toISOString(),
+      rejectionReason: reason || 'No reason provided',
+    },
+  });
 
-  if (fetchErr || !tx) throw Object.assign(new Error('Withdrawal not found'), { status: 404 });
-  if (tx.type !== 'withdrawal') throw Object.assign(new Error('Not a withdrawal transaction'), { status: 400 });
-  if (tx.status !== 'pending') throw Object.assign(new Error('Withdrawal already processed'), { status: 400 });
-
-  // Refund the locked funds back to the user's wallet
-  await Wallet.updateBalance(tx.user_id, 'USD', parseFloat(tx.amount));
-
-  const { error: updateErr } = await supabase
-    .from('transactions')
-    .update({
-      status: 'rejected',
-      metadata: {
-        ...tx.metadata,
-        rejectedBy: adminId,
-        rejectedAt: new Date().toISOString(),
-        rejectionReason: reason || 'No reason provided',
-      },
-    })
-    .eq('id', txId);
-
-  if (updateErr) throw updateErr;
+  try {
+    await Wallet.updateBalance(tx.user_id, 'USD', parseFloat(tx.amount));
+  } catch (err) {
+    await Transaction.releaseClaim(txId, err.message);
+    throw err;
+  }
 
   const { data: user } = await supabase.from('users').select('email').eq('id', tx.user_id).maybeSingle();
   if (user?.email) {
@@ -160,7 +160,7 @@ async function rejectWithdrawal(txId, adminId, reason) {
     }
   }
 
-  return { ...tx, status: 'rejected' };
+  return tx;
 }
 
 async function handleWebhook(event) {

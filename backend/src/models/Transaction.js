@@ -34,6 +34,57 @@ class Transaction {
     return data;
   }
 
+  // Atomically moves a transaction out of 'pending' exactly once.
+  // Two concurrent approvals (double click, two admins) would otherwise both
+  // pass a read-then-check and credit the wallet twice.
+  static async claim(id, { expectedType, newStatus, metadata = {} } = {}) {
+    const { data: tx, error: fetchErr } = await supabase
+      .from('transactions')
+      .select('*')
+      .eq('id', id)
+      .single();
+
+    if (fetchErr || !tx) throw Object.assign(new Error('Transaction not found'), { status: 404 });
+    if (expectedType && tx.type !== expectedType) {
+      throw Object.assign(new Error(`Not a ${expectedType} transaction`), { status: 400 });
+    }
+    if (tx.status !== 'pending') {
+      throw Object.assign(new Error('Transaction already processed'), { status: 400 });
+    }
+
+    const { data: claimed, error } = await supabase
+      .from('transactions')
+      .update({ status: newStatus, metadata: { ...tx.metadata, ...metadata } })
+      .eq('id', id)
+      .eq('status', 'pending') // only one request can win this
+      .select()
+      .single();
+
+    if (error || !claimed) {
+      throw Object.assign(new Error('Transaction already processed'), { status: 400 });
+    }
+    return claimed;
+  }
+
+  // Puts a claimed transaction back to pending when the follow-up step
+  // (wallet credit/refund) failed, so the admin can retry.
+  static async releaseClaim(id, reason) {
+    const { data: tx } = await supabase
+      .from('transactions')
+      .select('metadata')
+      .eq('id', id)
+      .single();
+
+    await supabase
+      .from('transactions')
+      .update({
+        status: 'pending',
+        metadata: { ...(tx?.metadata || {}), lastFailure: reason || 'Unknown error', failedAt: new Date().toISOString() },
+      })
+      .eq('id', id);
+  }
+
+
   static async findByUser(userId, { limit = 50, offset = 0 } = {}) {
     const { data, error } = await supabase
       .from('transactions')

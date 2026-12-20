@@ -2,6 +2,7 @@ const Transaction = require('../models/Transaction');
 const Wallet = require('../models/Wallet');
 const Setting = require('../models/Setting');
 const supabase = require('../config/supabase');
+const { parseAmount } = require('../utils/amount');
 
 async function getBankDetails() {
   return Setting.get('bank_details', {
@@ -35,9 +36,10 @@ async function requestDeposit(userId, { amount, method, referenceCode, slip }) {
   const minDeposit = Number(await Setting.get('min_deposit', 500)) || 500;
   const maxDeposit = Number(await Setting.get('max_deposit', 50000)) || 50000;
 
-  if (!amount || amount <= 0) throw Object.assign(new Error('Invalid amount'), { status: 400 });
-  if (amount < minDeposit) throw Object.assign(new Error(`Minimum deposit is $${minDeposit}`), { status: 400 });
-  if (amount > maxDeposit) throw Object.assign(new Error(`Maximum deposit is $${maxDeposit}`), { status: 400 });
+  // Parse once: rejects "abc", NaN, Infinity and negative values, which would
+  // otherwise be stored and later turned a wallet balance into NaN.
+  const amt = parseAmount(amount, { field: 'amount', max: maxDeposit });
+  if (amt < minDeposit) throw Object.assign(new Error(`Minimum deposit is $${minDeposit}`), { status: 400 });
   const method_ = method === 'bank_transfer' ? 'crypto' : method;
   if (method_ !== 'crypto') {
     throw Object.assign(new Error('Invalid method. Use crypto'), { status: 400 });
@@ -52,8 +54,8 @@ async function requestDeposit(userId, { amount, method, referenceCode, slip }) {
     userId,
     type: 'deposit',
     currency: 'USD',
-    amount,
-    usdValue: amount,
+    amount: amt,
+    usdValue: amt,
     status: 'pending',
     metadata: {
       method: method_,
@@ -70,8 +72,8 @@ async function requestDeposit(userId, { amount, method, referenceCode, slip }) {
     transaction: tx,
     instructions: {
       ...cryptoWallet,
-      amount,
-      note: `Send $${amount} worth of crypto to the address for your chosen network.`,
+      amount: amt,
+      note: `Send $${amt} worth of crypto to the address for your chosen network.`,
     },
   };
 }
@@ -116,72 +118,49 @@ async function getAllDeposits({ limit = 50, offset = 0, status = null } = {}) {
 }
 
 async function approveDeposit(txId, adminId, notes) {
-  const { data: tx, error: fetchErr } = await supabase
-    .from('transactions')
-    .select('*')
-    .eq('id', txId)
-    .single();
+  // Claim first: this flips pending -> completed atomically, so a double
+  // click or two admins can never credit the wallet twice.
+  const tx = await Transaction.claim(txId, {
+    expectedType: 'deposit',
+    newStatus: 'completed',
+    metadata: { approvedBy: adminId, approvedAt: new Date().toISOString(), adminNotes: notes || null },
+  });
 
-  if (fetchErr || !tx) throw Object.assign(new Error('Transaction not found'), { status: 404 });
-  if (tx.type !== 'deposit') throw Object.assign(new Error('Not a deposit transaction'), { status: 400 });
-  if (tx.status !== 'pending') throw Object.assign(new Error('Deposit already processed'), { status: 400 });
+  const amount = parseFloat(tx.amount);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    await Transaction.releaseClaim(txId, 'Stored amount is invalid');
+    throw Object.assign(new Error('Stored amount is invalid'), { status: 400 });
+  }
 
-  await Wallet.updateBalance(tx.user_id, 'USD', parseFloat(tx.amount));
-
-  const { error: updateErr } = await supabase
-    .from('transactions')
-    .update({
-      status: 'completed',
-      metadata: {
-        ...tx.metadata,
-        approvedBy: adminId,
-        approvedAt: new Date().toISOString(),
-        adminNotes: notes || null,
-      },
-    })
-    .eq('id', txId);
-
-  if (updateErr) throw updateErr;
+  try {
+    await Wallet.updateBalance(tx.user_id, 'USD', amount);
+  } catch (err) {
+    await Transaction.releaseClaim(txId, err.message);
+    throw err;
+  }
 
   if (tx.metadata?.userEmail) {
     try {
       const { sendDepositApprovedEmail } = require('./emailService');
-      await sendDepositApprovedEmail(tx.metadata.userEmail, parseFloat(tx.amount).toFixed(2));
+      await sendDepositApprovedEmail(tx.metadata.userEmail, amount.toFixed(2));
     } catch (err) {
       console.error('Failed to send deposit approval email:', err.message);
     }
   }
 
-  return { ...tx, status: 'completed' };
+  return tx;
 }
 
 async function rejectDeposit(txId, adminId, reason) {
-  const { data: tx, error: fetchErr } = await supabase
-    .from('transactions')
-    .select('*')
-    .eq('id', txId)
-    .single();
-
-  if (fetchErr || !tx) throw Object.assign(new Error('Transaction not found'), { status: 404 });
-  if (tx.type !== 'deposit') throw Object.assign(new Error('Not a deposit transaction'), { status: 400 });
-  if (tx.status !== 'pending') throw Object.assign(new Error('Deposit already processed'), { status: 400 });
-
-  const { error: updateErr } = await supabase
-    .from('transactions')
-    .update({
-      status: 'rejected',
-      metadata: {
-        ...tx.metadata,
-        rejectedBy: adminId,
-        rejectedAt: new Date().toISOString(),
-        rejectionReason: reason || 'No reason provided',
-      },
-    })
-    .eq('id', txId);
-
-  if (updateErr) throw updateErr;
-
-  return { ...tx, status: 'rejected' };
+  return Transaction.claim(txId, {
+    expectedType: 'deposit',
+    newStatus: 'rejected',
+    metadata: {
+      rejectedBy: adminId,
+      rejectedAt: new Date().toISOString(),
+      rejectionReason: reason || 'No reason provided',
+    },
+  });
 }
 
 async function getPaymentInstructions() {

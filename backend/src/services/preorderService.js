@@ -1,6 +1,7 @@
 const Wallet = require('../models/Wallet');
 const Transaction = require('../models/Transaction');
 const supabase = require('../config/supabase');
+const { parseAmount } = require('../utils/amount');
 
 const GPG_PRICE = 50;
 const GPG_SYMBOL = 'GPG';
@@ -38,11 +39,15 @@ async function getCoinInfo() {
 }
 
 async function preorder(userId, usdAmount, paymentMethod, paymentDetails = {}) {
-  if (!usdAmount || usdAmount <= 0) throw Object.assign(new Error('Invalid amount'), { status: 400 });
-  if (usdAmount < 50) throw Object.assign(new Error('Minimum preorder is $50 (1 GPG coin)'), { status: 400 });
-  if (usdAmount > 100000) throw Object.assign(new Error('Maximum preorder is $100,000'), { status: 400 });
+  const amt = parseAmount(usdAmount, { field: 'amount', max: 100000 });
+  if (amt < 50) throw Object.assign(new Error('Minimum preorder is $50 (1 GPG coin)'), { status: 400 });
 
-  const gpgAmount = usdAmount / GPG_PRICE;
+  const coinInfo = await getCoinInfo();
+  if (coinInfo.remaining <= 0) {
+    throw Object.assign(new Error('All GPG coins have been sold'), { status: 400 });
+  }
+
+  const gpgAmount = amt / GPG_PRICE;
 
   const user = await supabase.from('users').select('email, first_name, last_name').eq('id', userId).single();
   const userName = `${user.data.first_name || ''} ${user.data.last_name || ''}`.trim() || user.data.email;
@@ -52,7 +57,7 @@ async function preorder(userId, usdAmount, paymentMethod, paymentDetails = {}) {
     type: 'preorder',
     currency: 'GPG',
     amount: gpgAmount,
-    usdValue: usdAmount,
+    usdValue: amt,
     status: 'pending',
     metadata: {
       coinName: GPG_NAME,
@@ -70,88 +75,46 @@ async function preorder(userId, usdAmount, paymentMethod, paymentDetails = {}) {
   return {
     transaction: tx,
     gpgAmount,
-    usdAmount,
+    usdAmount: amt,
     pricePerCoin: GPG_PRICE,
     paymentMethod,
   };
 }
 
 async function approvePreorder(txId, adminId, notes) {
-  const { data: tx, error: fetchErr } = await supabase
-    .from('transactions')
-    .select('*')
-    .eq('id', txId)
-    .single();
-
-  if (fetchErr || !tx) throw Object.assign(new Error('Transaction not found'), { status: 404 });
-  if (tx.type !== 'preorder') throw Object.assign(new Error('Not a preorder transaction'), { status: 400 });
-  if (tx.status !== 'pending') throw Object.assign(new Error('Preorder already processed'), { status: 400 });
+  // Claim first so two approvals can't credit the same preorder twice.
+  const tx = await Transaction.claim(txId, {
+    expectedType: 'preorder',
+    newStatus: 'completed',
+    metadata: { approvedBy: adminId, approvedAt: new Date().toISOString(), adminNotes: notes || null },
+  });
 
   const gpgAmount = parseFloat(tx.amount);
-
-  const { data: wallet } = await supabase
-    .from('wallets')
-    .select('id, balance')
-    .eq('user_id', tx.user_id)
-    .eq('currency', 'GPG')
-    .single();
-
-  if (wallet) {
-    const newBalance = parseFloat(wallet.balance) + gpgAmount;
-    await supabase.from('wallets').update({ balance: newBalance, updated_at: new Date().toISOString() }).eq('id', wallet.id);
-  } else {
-    await supabase.from('wallets').insert({
-      user_id: tx.user_id,
-      currency: 'GPG',
-      balance: gpgAmount,
-    });
+  if (!Number.isFinite(gpgAmount) || gpgAmount <= 0) {
+    await Transaction.releaseClaim(txId, 'Stored amount is invalid');
+    throw Object.assign(new Error('Stored amount is invalid'), { status: 400 });
   }
 
-  const { error: updateErr } = await supabase
-    .from('transactions')
-    .update({
-      status: 'completed',
-      metadata: {
-        ...tx.metadata,
-        approvedBy: adminId,
-        approvedAt: new Date().toISOString(),
-        adminNotes: notes || null,
-      },
-    })
-    .eq('id', txId);
+  try {
+    await Wallet.updateBalance(tx.user_id, 'GPG', gpgAmount);
+  } catch (err) {
+    await Transaction.releaseClaim(txId, err.message);
+    throw err;
+  }
 
-  if (updateErr) throw updateErr;
-
-  return { ...tx, status: 'completed' };
+  return tx;
 }
 
 async function rejectPreorder(txId, adminId, reason) {
-  const { data: tx, error: fetchErr } = await supabase
-    .from('transactions')
-    .select('*')
-    .eq('id', txId)
-    .single();
-
-  if (fetchErr || !tx) throw Object.assign(new Error('Transaction not found'), { status: 404 });
-  if (tx.type !== 'preorder') throw Object.assign(new Error('Not a preorder transaction'), { status: 400 });
-  if (tx.status !== 'pending') throw Object.assign(new Error('Preorder already processed'), { status: 400 });
-
-  const { error: updateErr } = await supabase
-    .from('transactions')
-    .update({
-      status: 'rejected',
-      metadata: {
-        ...tx.metadata,
-        rejectedBy: adminId,
-        rejectedAt: new Date().toISOString(),
-        rejectionReason: reason || 'No reason provided',
-      },
-    })
-    .eq('id', txId);
-
-  if (updateErr) throw updateErr;
-
-  return { ...tx, status: 'rejected' };
+  return Transaction.claim(txId, {
+    expectedType: 'preorder',
+    newStatus: 'rejected',
+    metadata: {
+      rejectedBy: adminId,
+      rejectedAt: new Date().toISOString(),
+      rejectionReason: reason || 'No reason provided',
+    },
+  });
 }
 
 async function getMyPreorders(userId, { limit = 20, offset = 0 } = {}) {

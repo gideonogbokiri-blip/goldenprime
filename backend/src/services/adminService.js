@@ -5,6 +5,7 @@ const Wallet = require('../models/Wallet');
 const Transaction = require('../models/Transaction');
 const Setting = require('../models/Setting');
 const Chat = require('../models/Chat');
+const { parseAmount } = require('../utils/amount');
 
 async function getDashboard() {
   const stats = await AdminLog.getStats();
@@ -224,7 +225,7 @@ async function getMailerHistory() {
 }
 
 async function fundWallet(userId, amount, adminId, note) {
-  if (!amount || amount <= 0) throw Object.assign(new Error('Invalid amount'), { status: 400 });
+  const amt = parseAmount(amount, { field: 'amount' });
 
   const { data: user } = await supabase.from('users').select('email').eq('id', userId).maybeSingle();
   if (!user) throw Object.assign(new Error('User not found'), { status: 404 });

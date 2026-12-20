@@ -58,12 +58,73 @@ async function updateOrder(orderId, updates) {
   return data;
 }
 
+// Atomically reserves `takeAmount` on an open order (compare-and-set on the
+// remaining amount), so two takers can never fill the same coins twice.
+async function consumeOrderAmount(orderId, takeAmount) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const order = await getOrder(orderId);
+    if (!order || order.status !== 'open') return null;
+
+    const remaining = parseFloat(order.amount) || 0;
+    if (takeAmount > remaining) return null;
+    const newAmount = remaining - takeAmount;
+
+    const { data, error } = await supabase
+      .from('p2p_orders')
+      .update({
+        amount: newAmount,
+        filled_amount: (parseFloat(order.filled_amount) || 0) + takeAmount,
+        status: newAmount > 0 ? 'open' : 'filled',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', orderId)
+      .eq('amount', order.amount)
+      .eq('status', 'open')
+      .select();
+
+    if (!error && data && data.length > 0) return data[0];
+  }
+  return null;
+}
+
+// Best-effort compensation when a take failed after reserving the amount.
+async function restoreOrderAmount(orderId, amount) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const order = await getOrder(orderId);
+    if (!order) return;
+
+    const { data, error } = await supabase
+      .from('p2p_orders')
+      .update({
+        amount: (parseFloat(order.amount) || 0) + amount,
+        filled_amount: Math.max(0, (parseFloat(order.filled_amount) || 0) - amount),
+        status: 'open',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', orderId)
+      .eq('amount', order.amount)
+      .select();
+
+    if (!error && data && data.length > 0) return;
+  }
+}
+
 async function cancelOrder(orderId, userId) {
   const order = await getOrder(orderId);
   if (!order) return { error: 'Order not found' };
   if (order.user_id !== userId) return { error: 'Not your order' };
-  if (order.status !== 'open') return { error: 'Order is not open' };
-  return updateOrder(orderId, { status: 'cancelled' });
+
+  // CAS: only cancel if still open, so a concurrent taker is never refunded twice.
+  const { data, error } = await supabase
+    .from('p2p_orders')
+    .update({ status: 'cancelled', updated_at: new Date().toISOString() })
+    .eq('id', orderId)
+    .eq('status', 'open')
+    .select();
+
+  if (error) throw error;
+  if (!data || data.length === 0) return { error: 'Order is not open' };
+  return data[0];
 }
 
 async function createTrade({ orderId, buyerId, sellerId, coin, amount, pricePerUnit, totalUsd, paymentMethod }) {
@@ -142,7 +203,16 @@ async function confirmTrade(tradeId, userId) {
   const sellerConfirmed = trade.seller_id === userId ? true : trade.seller_confirmed;
 
   if (buyerConfirmed && sellerConfirmed) {
-    updates.status = 'completed';
+    // CAS escrow -> completed: only one concurrent confirm wins, so the
+    // payout is settled exactly once.
+    const { data, error } = await supabase
+      .from('p2p_trades')
+      .update({ ...updates, status: 'completed', updated_at: new Date().toISOString() })
+      .eq('id', tradeId)
+      .eq('status', 'escrow')
+      .select();
+    if (error) throw error;
+    return (data && data[0]) || { ...trade, status: 'completed' };
   }
 
   return updateTrade(tradeId, updates);
@@ -198,6 +268,7 @@ async function getTradeStats(coin) {
 
 module.exports = {
   createOrder, getOrder, getOpenOrders, getUserOrders, updateOrder, cancelOrder,
+  consumeOrderAmount, restoreOrderAmount,
   createTrade, getTrade, getUserTrades, updateTrade, addTradeMessage,
   confirmTrade, disputeTrade, getOrderBook, getTradeStats,
 };

@@ -2,16 +2,17 @@ const TradeOrder = require('../models/TradeOrder');
 const Wallet = require('../models/Wallet');
 const Transaction = require('../models/Transaction');
 const cryptoService = require('./cryptoService');
+const { parseAmount } = require('../utils/amount');
 
 const SUPPORTED_COINS = ['BTC', 'ETH', 'SOL', 'USDT', 'USDC', 'GPG'];
 
 async function createOrder(userId, { type, coin, amount, pricePerUnit, paymentMethod, notes }) {
   if (!['buy', 'sell'].includes(type)) throw Object.assign(new Error('Type must be buy or sell'), { status: 400 });
   if (!SUPPORTED_COINS.includes(coin)) throw Object.assign(new Error('Unsupported coin'), { status: 400 });
-  if (!amount || amount <= 0) throw Object.assign(new Error('Invalid amount'), { status: 400 });
-  if (!pricePerUnit || pricePerUnit <= 0) throw Object.assign(new Error('Invalid price'), { status: 400 });
+  const orderAmount = parseAmount(amount, { field: 'amount' });
+  const price = parseAmount(pricePerUnit, { field: 'price' });
 
-  const totalUsd = parseFloat(amount) * parseFloat(pricePerUnit);
+  const totalUsd = orderAmount * price;
 
   // Create the order row FIRST so a DB failure can never deduct money
   // without leaving an order behind (the bug that lost user funds).
@@ -21,8 +22,8 @@ async function createOrder(userId, { type, coin, amount, pricePerUnit, paymentMe
       userId,
       type,
       coin,
-      amount,
-      pricePerUnit,
+      amount: orderAmount,
+      pricePerUnit: price,
       paymentMethod,
       notes,
     });
@@ -32,18 +33,16 @@ async function createOrder(userId, { type, coin, amount, pricePerUnit, paymentMe
 
   try {
     if (type === 'sell') {
-      const balance = await Wallet.getBalance(userId, coin);
-      if (balance < parseFloat(amount)) {
-        throw Object.assign(new Error(`Insufficient ${coin} balance. You have ${balance} ${coin}`), { status: 400 });
+      // Atomic debit: a concurrent spend can't overdraw the account.
+      if (!(await Wallet.tryDebit(userId, coin, orderAmount))) {
+        throw Object.assign(new Error(`Insufficient ${coin} balance`), { status: 400 });
       }
-      const cryptoAmount = parseFloat(amount);
-      await Wallet.updateBalance(userId, coin, -cryptoAmount);
 
       await Transaction.create({
         userId,
         type: 'escrow_lock',
         currency: coin,
-        amount: cryptoAmount,
+        amount: orderAmount,
         usdValue: totalUsd,
         status: 'completed',
         metadata: { source: 'p2p_order', coin, locked: true },
@@ -52,11 +51,9 @@ async function createOrder(userId, { type, coin, amount, pricePerUnit, paymentMe
       // Buy orders must lock the buyer's USD up front so the seller can be
       // paid from escrow when the trade completes. Without this, the seller
       // is credited USD out of thin air and the buyer receives coins free.
-      const usdBalance = await Wallet.getBalance(userId, 'USD');
-      if (usdBalance < totalUsd) {
+      if (!(await Wallet.tryDebit(userId, 'USD', totalUsd))) {
         throw Object.assign(new Error(`Insufficient USD balance. Need $${totalUsd.toFixed(2)}`), { status: 400 });
       }
-      await Wallet.updateBalance(userId, 'USD', -totalUsd);
 
       await Transaction.create({
         userId,
@@ -117,17 +114,34 @@ async function takeOrder(takerId, orderId, amount) {
   if (order.status !== 'open') throw Object.assign(new Error('Order is no longer open'), { status: 400 });
   if (order.user_id === takerId) throw Object.assign(new Error('Cannot take your own order'), { status: 400 });
 
-  const takeAmount = parseFloat(amount);
-  if (takeAmount <= 0 || takeAmount > order.amount) {
+  const takeAmount = parseAmount(amount, { field: 'amount' });
+  if (takeAmount > order.amount) {
     throw Object.assign(new Error(`Amount must be between 0 and ${order.amount}`), { status: 400 });
   }
 
   const totalUsd = takeAmount * order.price_per_unit;
 
-  // Create the trade row FIRST so a DB failure can never deduct money
-  // without leaving a trade behind.
+  // Reserve the order amount atomically BEFORE moving any money, so two
+  // takers can never fill the same coins.
+  const reserved = await TradeOrder.consumeOrderAmount(orderId, takeAmount);
+  if (!reserved) {
+    throw Object.assign(new Error('Order changed or is no longer available. Refresh and try again.'), { status: 409 });
+  }
+
   let trade;
   try {
+    if (order.type === 'sell') {
+      if (!(await Wallet.tryDebit(takerId, 'USD', totalUsd))) {
+        throw Object.assign(new Error(`Insufficient USD balance. Need $${totalUsd.toFixed(2)}`), { status: 400 });
+      }
+    } else {
+      if (!(await Wallet.tryDebit(takerId, order.coin, takeAmount))) {
+        throw Object.assign(new Error(`Insufficient ${order.coin} balance`), { status: 400 });
+      }
+    }
+
+    // Create the trade row after the funds moved so a DB failure can't leave
+    // a trade without escrow.
     trade = await TradeOrder.createTrade({
       orderId,
       buyerId: order.type === 'sell' ? takerId : order.user_id,
@@ -138,44 +152,21 @@ async function takeOrder(takerId, orderId, amount) {
       totalUsd,
       paymentMethod: order.payment_method,
     });
-  } catch (err) {
-    throw Object.assign(new Error(`Failed to create trade: ${err.message}`), { status: 500 });
-  }
 
-  try {
-    if (order.type === 'sell') {
-      const usdBalance = await Wallet.getBalance(takerId, 'USD');
-      if (usdBalance < totalUsd) {
-        throw Object.assign(new Error(`Insufficient USD balance. Need $${totalUsd.toFixed(2)}`), { status: 400 });
-      }
-      await Wallet.updateBalance(takerId, 'USD', -totalUsd);
-    } else {
-      const balance = await Wallet.getBalance(takerId, order.coin);
-      if (balance < takeAmount) {
-        throw Object.assign(new Error(`Insufficient ${order.coin} balance`), { status: 400 });
-      }
-      await Wallet.updateBalance(takerId, order.coin, -takeAmount);
-    }
+    await Transaction.create({
+      userId: takerId,
+      type: 'escrow_lock',
+      currency: order.type === 'sell' ? 'USD' : order.coin,
+      amount: order.type === 'sell' ? totalUsd : takeAmount,
+      usdValue: totalUsd,
+      status: 'completed',
+      metadata: { source: 'p2p_trade', tradeId: trade.id, coin: order.coin },
+    });
   } catch (err) {
-    await TradeOrder.updateTrade(trade.id, { status: 'voided' }).catch(() => {});
+    await TradeOrder.restoreOrderAmount(orderId, takeAmount).catch(() => {});
+    if (trade) await TradeOrder.updateTrade(trade.id, { status: 'voided' }).catch(() => {});
     throw err;
   }
-
-  if (takeAmount >= order.amount) {
-    await TradeOrder.updateOrder(orderId, { status: 'filled', filled_amount: order.amount });
-  } else {
-    await TradeOrder.updateOrder(orderId, { amount: order.amount - takeAmount, filled_amount: order.filled_amount + takeAmount });
-  }
-
-  await Transaction.create({
-    userId: takerId,
-    type: 'escrow_lock',
-    currency: order.type === 'sell' ? 'USD' : order.coin,
-    amount: order.type === 'sell' ? totalUsd : takeAmount,
-    usdValue: totalUsd,
-    status: 'completed',
-    metadata: { source: 'p2p_trade', tradeId: trade.id, coin: order.coin },
-  });
 
   return trade;
 }

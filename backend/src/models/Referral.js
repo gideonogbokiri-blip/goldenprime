@@ -56,19 +56,9 @@ async function creditReferrer(referrerId) {
   const tierInfo = getTierInfo(count);
   const REWARD = tierInfo.currentTier.rewardPerReferral;
 
-  const { data: wallet } = await supabase
-    .from('wallets')
-    .select('id, balance')
-    .eq('user_id', referrerId)
-    .eq('currency', 'USD')
-    .single();
-
-  if (wallet) {
-    const newBalance = parseFloat(wallet.balance) + REWARD;
-    await supabase.from('wallets').update({ balance: newBalance, updated_at: new Date().toISOString() }).eq('id', wallet.id);
-  } else {
-    await supabase.from('wallets').insert({ user_id: referrerId, currency: 'USD', balance: REWARD });
-  }
+  // Safe concurrent credit (retries on balance contention instead of
+  // overwriting a balance read a moment earlier).
+  await Wallet.updateBalance(referrerId, 'USD', REWARD);
 
   await Transaction.create({
     userId: referrerId,
